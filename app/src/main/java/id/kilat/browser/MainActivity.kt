@@ -10,6 +10,9 @@ import android.os.Bundle
 import android.os.Environment
 import android.view.KeyEvent
 import android.view.View
+import android.content.pm.ActivityInfo
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.webkit.*
 import android.widget.*
@@ -42,6 +45,12 @@ class MainActivity : AppCompatActivity() {
     private var liteImagesOff = false
     private var liteJsOff = false
     private var blockedCount = 0
+
+    // State untuk video Fullscreen (YouTube / HTML5 video)
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var fullscreenContainer: FrameLayout? = null
+    private var originalOrientation: Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
     // Simpan sesi login agar tetap masuk (seperti Chrome)
     private val memorySaverTimeoutMs = 180_000L
@@ -132,6 +141,46 @@ class MainActivity : AppCompatActivity() {
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 tab.title = title?.takeIf { it.isNotBlank() } ?: tab.url
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (customView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                originalOrientation = requestedOrientation
+                customView = view
+                customViewCallback = callback
+
+                val decor = window.decorView as FrameLayout
+                fullscreenContainer = FrameLayout(this@MainActivity).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    addView(
+                        view,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                }
+                decor.addView(
+                    fullscreenContainer,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    )
+            }
+
+            override fun onHideCustomView() {
+                exitVideoFullscreen()
             }
         }
 
@@ -354,8 +403,25 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun exitVideoFullscreen() {
+        val container = fullscreenContainer ?: return
+        val decor = window.decorView as FrameLayout
+        decor.removeView(container)
+        fullscreenContainer = null
+        customView = null
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+        requestedOrientation = originalOrientation
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (customView != null) {
+            exitVideoFullscreen()
+            return
+        }
         val wv = currentWebView()
         if (wv != null && wv.canGoBack()) wv.goBack() else super.onBackPressed()
     }
